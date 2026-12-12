@@ -1,0 +1,5 @@
+# Пути задаются относительно этого файла.
+[audit]
+input = "../data/synthetic/quotes.parquet"
+output = "../reports/data_audit/synthetic"
+synthetic = true
