@@ -9,6 +9,7 @@ description = "Аудит данных для исследования пове�
 requires-python = ">=3.10"
 dependencies = [
     "pyarrow>=14",
+    "plotly>=6,<7",
     "tomli>=2; python_version < '3.11'",
 ]
 
@@ -33,5 +34,5 @@ python_version = "3.10"
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = ["pyarrow", "pyarrow.*", "plotly.*"]
 ignore_missing_imports = true

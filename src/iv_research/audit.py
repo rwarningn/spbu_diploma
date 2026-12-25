@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 from collections import Counter
+from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
 
@@ -50,48 +51,69 @@ def _checksum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def audit_file(path: Path, output: Path, *, synthetic: bool, underlying: Path | None = None) -> dict:
-    """Write JSON and Markdown summaries; synthetic metadata overrides a false flag."""
-    metadata = pq.read_schema(path).metadata or {}
-    synthetic = synthetic or metadata.get(b"synthetic", b"").lower() == b"true"
+def iter_checked(
+    path: Path, underlying: Path | None = None,
+) -> Iterator[tuple[OptionQuote, list[str]]]:
+    """Yield every source row with its validation failures, tracking repeated keys."""
     seen: set[tuple[date, str]] = set()
-    daily: dict[str, dict[str, int]] = {}
-    reasons: Counter[str] = Counter()
-    missing: Counter[str] = Counter()
-    total = valid = 0
-    coverage: dict[tuple[int, int], set[date]] = {}
-    flags: Counter[str] = Counter()
     for quote in read_quotes(path, underlying=underlying):
-        total += 1
         problems = _reasons(quote)
         if quote.date and quote.contract_id:
             key = (quote.date, quote.contract_id)
             if key in seen:
                 problems.append("duplicate_date_contract_id")
             seen.add(key)
+        yield quote, problems
+
+
+def candidate_flags(quote: OptionQuote) -> list[str]:
+    """Apply the closing-price diagnostics to a row that passed basic validation."""
+    spot = quote.underlying_price
+    if not spot:
+        return ["missing_close"]
+    assert quote.strike is not None and quote.ask is not None and quote.bid is not None
+    diff = spot - quote.strike
+    intrinsic = max(0, diff if quote.type == "call" else -diff)
+    flags = []
+    if quote.ask + 0.01 < intrinsic:
+        flags.append("ask_below_intrinsic")
+    if quote.bid == 0:
+        flags.append("zero_bid")
+    return flags
+
+
+def audit_file(path: Path, output: Path, *, synthetic: bool, underlying: Path | None = None) -> dict:
+    """Write JSON and Markdown summaries; synthetic metadata overrides a false flag."""
+    metadata = pq.read_schema(path).metadata or {}
+    synthetic = synthetic or metadata.get(b"synthetic", b"").lower() == b"true"
+    daily: dict[str, dict[str, int]] = {}
+    reasons: Counter[str] = Counter()
+    missing: Counter[str] = Counter()
+    total = valid = 0
+    coverage: dict[tuple[int, int], set[date]] = {}
+    flags: Counter[str] = Counter()
+    for quote, problems in iter_checked(path, underlying):
+        total += 1
         for field in ("underlying_price", "volume", "open_interest"):
             if getattr(quote, field) is None:
                 missing[field] += 1
         valid += int(not problems)
         reasons.update(problems)
         if not problems and underlying is not None:
-            spot = quote.underlying_price
-            if not spot:
-                flags["missing_close"] += 1
-            else:
+            diagnostics = candidate_flags(quote)
+            if quote.underlying_price:
+                # The report includes both zero counts when a close is available.
+                flags.setdefault("ask_below_intrinsic", 0)
+                flags.setdefault("zero_bid", 0)
+            flags.update(diagnostics)
+            if not diagnostics:
                 assert quote.strike and quote.date and quote.expiration
-                assert quote.ask is not None and quote.bid is not None
-                diff = spot - quote.strike
-                intrinsic = max(0, diff if quote.type == "call" else -diff)
-                below = quote.ask + 0.01 < intrinsic
-                flags["ask_below_intrinsic"] += int(below)
-                flags["zero_bid"] += int(quote.bid == 0)
-                if quote.bid > 0 and not below:
-                    flags["candidates"] += 1
-                    days = (quote.expiration - quote.date).days
-                    m = math.floor(20 * quote.strike / spot + 1e-10)
-                    if 16 <= m < 24 and days <= 180:
-                        coverage.setdefault(((days - 1) // 30, m), set()).add(quote.date)
+                assert quote.underlying_price
+                flags["candidates"] += 1
+                days = (quote.expiration - quote.date).days
+                m = math.floor(20 * quote.strike / quote.underlying_price + 1e-10)
+                if 16 <= m < 24 and days <= 180:
+                    coverage.setdefault(((days - 1) // 30, m), set()).add(quote.date)
         if quote.date:
             day = daily.setdefault(quote.date.isoformat(), {"total": 0, "valid": 0})
             day["total"] += 1

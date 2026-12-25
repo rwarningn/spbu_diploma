@@ -44,6 +44,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     generate.add_argument("--output", type=Path, required=True)
     audit = commands.add_parser("audit-data", help="Проверить котировки из конфигурации")
     audit.add_argument("--config", type=Path, default=Path("configs/data_audit.toml"))
+    spread = commands.add_parser("study-spread", help="Сравнить фильтры относительного спреда")
+    spread.add_argument("--config", type=Path, required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
@@ -52,8 +54,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             logger.info("Синтетические котировки: %s", args.output)
         else:
             path, output, synthetic, underlying = _read_config(args.config)
-            audit_file(path, output, synthetic=synthetic, underlying=underlying)
-            logger.info("Отчёт аудита: %s", output)
+            if args.command == "study-spread":
+                from .spread import study
+
+                study(path, underlying, output, synthetic)
+            else:
+                audit_file(path, output, synthetic=synthetic, underlying=underlying)
+            logger.info("Результаты: %s", output)
     except (OSError, ValueError, TypeError) as exc:
         parser.exit(1, f"Ошибка: {exc}\n")
     return 0
