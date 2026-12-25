@@ -1,5 +1,9 @@
 # Исследование динамики подразумеваемой волатильности опционов на SPY
 
+[![CI](https://github.com/rwarningn/spbu_diploma/actions/workflows/ci.yml/badge.svg)](https://github.com/rwarningn/spbu_diploma/actions/workflows/ci.yml)
+
+При отправке изменений в main и в pull request GitHub Actions устанавливает пакет на Ubuntu с Python 3.12, запускает Ruff, mypy и pytest, затем проверяет установленную команду на синтетических данных. Отчёт доступен в сводке запуска и в архиве `synthetic-audit`.
+
 Первый этап — воспроизводимая проверка качества входных котировок. Утилита генерирует небольшой синтетический Parquet, читает котировки пакетами и составляет отчёт об охвате и нарушениях. Отчёт включает SHA-256 исходного файла.
 
 ## Запуск в Ubuntu под WSL 2
