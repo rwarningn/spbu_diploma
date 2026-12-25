@@ -55,3 +55,20 @@ def test_reader_reports_missing_required_columns(tmp_path: Path) -> None:
     pq.write_table(pa.table({"symbol": ["SPY"]}), path)
     with pytest.raises(ValueError, match="Missing required Parquet columns: .*strike"):
         list(read_quotes(path))
+
+
+def test_underlying_join_uses_raw_close_and_rejects_duplicates(tmp_path: Path) -> None:
+    quotes = tmp_path / "quotes.parquet"
+    underlying = tmp_path / "prices.parquet"
+    make_synthetic(quotes)
+    rows = [
+        {"symbol": "SPY", "date": "2024-01-02", "close": 420.0, "adjusted_close": 400.0},
+        {"symbol": "QQQ", "date": "2024-01-03", "close": 300.0, "adjusted_close": 290.0},
+    ]
+    pq.write_table(pa.Table.from_pylist(rows), underlying)
+    results = list(read_quotes(quotes, underlying=underlying))
+    assert len(results) == 19
+    assert [q.underlying_price for q in results] == [420.0] * 6 + [None] * 13
+    pq.write_table(pa.Table.from_pylist([*rows, rows[0]]), underlying)
+    with pytest.raises(ValueError, match="Duplicate underlying key"):
+        list(read_quotes(quotes, underlying=underlying))

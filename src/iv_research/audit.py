@@ -50,7 +50,7 @@ def _checksum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def audit_file(path: Path, output: Path, *, synthetic: bool) -> dict:
+def audit_file(path: Path, output: Path, *, synthetic: bool, underlying: Path | None = None) -> dict:
     """Write JSON and Markdown summaries; synthetic metadata overrides a false flag."""
     metadata = pq.read_schema(path).metadata or {}
     synthetic = synthetic or metadata.get(b"synthetic", b"").lower() == b"true"
@@ -59,7 +59,9 @@ def audit_file(path: Path, output: Path, *, synthetic: bool) -> dict:
     reasons: Counter[str] = Counter()
     missing: Counter[str] = Counter()
     total = valid = 0
-    for quote in read_quotes(path):
+    coverage: dict[tuple[int, int], set[date]] = {}
+    flags: Counter[str] = Counter()
+    for quote in read_quotes(path, underlying=underlying):
         total += 1
         problems = _reasons(quote)
         if quote.date and quote.contract_id:
@@ -72,6 +74,24 @@ def audit_file(path: Path, output: Path, *, synthetic: bool) -> dict:
                 missing[field] += 1
         valid += int(not problems)
         reasons.update(problems)
+        if not problems and underlying is not None:
+            spot = quote.underlying_price
+            if not spot:
+                flags["missing_close"] += 1
+            else:
+                assert quote.strike and quote.date and quote.expiration
+                assert quote.ask is not None and quote.bid is not None
+                diff = spot - quote.strike
+                intrinsic = max(0, diff if quote.type == "call" else -diff)
+                below = quote.ask + 0.01 < intrinsic
+                flags["ask_below_intrinsic"] += int(below)
+                flags["zero_bid"] += int(quote.bid == 0)
+                if quote.bid > 0 and not below:
+                    flags["candidates"] += 1
+                    days = (quote.expiration - quote.date).days
+                    m = math.floor(20 * quote.strike / spot + 1e-10)
+                    if 16 <= m < 24 and days <= 180:
+                        coverage.setdefault(((days - 1) // 30, m), set()).add(quote.date)
         if quote.date:
             day = daily.setdefault(quote.date.isoformat(), {"total": 0, "valid": 0})
             day["total"] += 1
@@ -110,6 +130,28 @@ def audit_file(path: Path, output: Path, *, synthetic: bool) -> dict:
     lines.extend(f"- `{key}`: {count}" for key, count in sorted(reasons.items()))
     if not reasons:
         lines.append("Нарушений по проверенным правилам не обнаружено.")
+    if underlying is not None:
+        cells = [[len(coverage.get((i, j), set())) for j in range(16, 24)] for i in range(6)]
+        report["underlying"] = {"file": underlying.name, "sha256": _checksum(underlying)}
+        report["diagnostics_on_valid"] = dict(flags)
+        report["coverage"] = {
+            "days": cells, "dte_upper_inclusive": list(range(30, 181, 30)),
+            "moneyness_edges_percent": list(range(80, 121, 5)),
+        }
+        lines += [
+            "", "## Проверка по цене закрытия среди прошедших строк", "",
+            f"- Без цены закрытия — {flags['missing_close']}.",
+            f"- Нулевой bid — {flags['zero_bid']}.",
+            f"- Ask ниже внутренней стоимости более чем на цент — {flags['ask_below_intrinsic']}.",
+            f"- Кандидаты после исключения этих случаев — {flags['candidates']}.",
+            "", "## Покрытие кандидатами", "",
+            (f"Число дат с хотя бы одной котировкой из {len(dates)} дат файла. "
+             "Столбцы — K/S в процентах, правая граница исключена."), "",
+            "| Дни до истечения | 80–85 | 85–90 | 90–95 | 95–100 | 100–105 | 105–110 | 110–115 | 115–120 |",
+            "|---|" + "---:|" * 8,
+        ]
+        for i, counts in enumerate(cells):
+            lines.append(f"| {30*i+1}–{30*i+30} | " + " | ".join(map(str, counts)) + " |")
     lines += ["", "## Охват по датам", "", "| Дата | Всего | Прошли проверки |",
               "|---|---:|---:|"]
     lines.extend(f"| {day} | {daily[day]['total']} | {daily[day]['valid']} |" for day in dates)

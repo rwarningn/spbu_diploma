@@ -8,6 +8,28 @@ import pyarrow.parquet as pq
 from iv_research.audit import audit_file
 
 
+def test_close_diagnostics_and_distinct_days_per_cell(tmp_path):
+    base = {
+        "date": "2009-01-02", "expiration": "2009-02-01", "symbol": "SPY",
+        "type": "call", "strike": 100.0, "bid": 2.0, "ask": 3.0, "implied_volatility": 0.2,
+    }
+    rows = [dict(base, contract_id=str(i), **changes) for i, changes in enumerate([
+        {}, {"type": "put"}, {"strike": 90.0}, {"strike": 110.0, "type": "put"},
+        {"bid": 0.0}, {"date": "2009-01-05"},
+    ])]
+    options = tmp_path / "options.parquet"
+    prices = tmp_path / "prices.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), options)
+    pq.write_table(pa.table({"date": ["2009-01-02"], "symbol": ["SPY"], "close": [100.0]}), prices)
+    result = audit_file(options, tmp_path, synthetic=True, underlying=prices)
+    assert result["diagnostics_on_valid"] == {
+        "missing_close": 1, "ask_below_intrinsic": 2, "zero_bid": 1, "candidates": 2,
+    }
+    cells = result["coverage"]["days"]
+    assert cells[0][4] == 1
+    assert sum(map(sum, cells)) == 1
+
+
 def test_reports_count_rows_reasons_and_coverage(tmp_path):
     base = {
         "date": date(2024, 1, 2),

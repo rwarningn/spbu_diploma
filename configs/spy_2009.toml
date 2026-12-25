@@ -1,0 +1,5 @@
+[audit]
+input = "../data/raw/spy/options_2009.parquet"
+underlying = "../data/raw/spy/underlying_prices.parquet"
+output = "../reports/data_audit/spy_2009"
+synthetic = false

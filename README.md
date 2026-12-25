@@ -18,6 +18,19 @@ cat reports/data_audit/synthetic/audit.md
 
 Повторный сеанс требует только перехода в каталог проекта и активации окружения. В конфигурации пути отсчитываются от каталога TOML-файла.
 
+## Первый аудит SPY за 2009 год
+
+В активном окружении из корня проекта загрузите два файла (7,7 МБ). [Источник и результаты](data/README.md).
+
+```bash
+mkdir -p data/raw/spy
+base=https://raw.githubusercontent.com/anahatsingh-ui/options-dataset-hist/37f6c456fe1a4775c875673fb8ef907d5cd2fd66/spy
+curl -fL "$base/options_2009.parquet" -o data/raw/spy/options_2009.parquet
+curl -fL "$base/underlying_prices.parquet" -o data/raw/spy/underlying_prices.parquet
+iv-research audit-data --config configs/spy_2009.toml
+head -35 reports/data_audit/spy_2009/audit.md
+```
+
 ## Проверка реализации
 
 ```bash

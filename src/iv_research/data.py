@@ -74,8 +74,29 @@ def _count(value: object) -> int | None:
     return int(number) if number is not None and number.is_integer() else None
 
 
-def read_quotes(path: Path) -> Iterator[OptionQuote]:
+def _read_closes(path: Path) -> dict[tuple[str, dt.date], float | None]:
+    closes = {}
+    with pq.ParquetFile(path) as source:
+        columns = ["symbol", "date", "close"]
+        missing = sorted(set(columns) - set(source.schema_arrow.names))
+        if missing:
+            raise ValueError(f"Missing underlying Parquet columns: {', '.join(missing)}")
+        for batch in source.iter_batches(columns=columns):
+            for row in batch.to_pylist():
+                symbol = _text(row["symbol"])
+                date = _date(row["date"])
+                if symbol is None or date is None:
+                    raise ValueError("Invalid underlying symbol or date")
+                key = (symbol, date)
+                if key in closes:
+                    raise ValueError(f"Duplicate underlying key: {symbol}, {date}")
+                closes[key] = _number(row["close"])
+    return closes
+
+
+def read_quotes(path: Path, *, underlying: Path | None = None) -> Iterator[OptionQuote]:
     """Прочитать файл частями, сохраняя порядок, дубликаты и дефекты строк."""
+    closes = _read_closes(underlying) if underlying is not None else None
     with pq.ParquetFile(path) as source:
         names = set(source.schema_arrow.names)
         missing = sorted(_REQUIRED - names)
@@ -88,17 +109,23 @@ def read_quotes(path: Path) -> Iterator[OptionQuote]:
                 if option_type:
                     option_type = option_type.lower()
                     option_type = {"c": "call", "p": "put"}.get(option_type, option_type)
+                date = _date(row["date"])
+                symbol = _text(row["symbol"])
+                if closes is None:
+                    price = _number(row.get("underlying_price"))
+                else:
+                    price = closes.get((symbol, date)) if symbol and date else None
                 yield OptionQuote(
-                    date=_date(row["date"]),
+                    date=date,
                     contract_id=_text(row["contract_id"]),
-                    symbol=_text(row["symbol"]),
+                    symbol=symbol,
                     expiration=_date(row["expiration"]),
                     strike=_number(row["strike"]),
                     type=option_type,
                     bid=_number(row["bid"]),
                     ask=_number(row["ask"]),
                     implied_volatility=_number(row["implied_volatility"]),
-                    underlying_price=_number(row.get("underlying_price")),
+                    underlying_price=price,
                     volume=_count(row.get("volume")),
                     open_interest=_count(row.get("open_interest")),
                 )

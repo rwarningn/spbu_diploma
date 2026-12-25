@@ -16,7 +16,8 @@ from .data import make_synthetic
 
 logger = logging.getLogger(__name__)
 
-def _read_config(path: Path) -> tuple[Path, Path, bool]:
+
+def _read_config(path: Path) -> tuple[Path, Path, bool, Path | None]:
     with path.open("rb") as stream:
         settings = tomllib.load(stream).get("audit")
     if not isinstance(settings, dict):
@@ -30,7 +31,10 @@ def _read_config(path: Path) -> tuple[Path, Path, bool]:
     synthetic = settings.get("synthetic")
     if not isinstance(synthetic, bool):
         raise TypeError("Для audit.synthetic укажите true или false.")
-    return paths[0], paths[1], synthetic
+    prices = settings.get("underlying")
+    if prices is not None and (not isinstance(prices, str) or not prices.strip()):
+        raise ValueError("Для audit.underlying укажите путь к ценам базового актива.")
+    return paths[0], paths[1], synthetic, (path.parent / prices).resolve() if prices else None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -47,8 +51,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             make_synthetic(args.output)
             logger.info("Синтетические котировки: %s", args.output)
         else:
-            path, output, synthetic = _read_config(args.config)
-            audit_file(path, output, synthetic=synthetic)
+            path, output, synthetic, underlying = _read_config(args.config)
+            audit_file(path, output, synthetic=synthetic, underlying=underlying)
             logger.info("Отчёт аудита: %s", output)
     except (OSError, ValueError, TypeError) as exc:
         parser.exit(1, f"Ошибка: {exc}\n")
